@@ -3,6 +3,11 @@ package com.example.blind_assist
 import android.content.Context
 import android.util.Log
 import fi.iki.elonen.NanoHTTPD
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -15,22 +20,18 @@ class HttpServer(private val port: Int, private val appContext: Context) : NanoH
         private const val TAG = "HttpServer"
     }
 
+    // Scoped to the server's lifetime; cancelled in stopServing()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     override fun serve(session: IHTTPSession): Response {
         Log.d(TAG, "Request: ${session.method} ${session.uri}")
 
-        // Socket timeout is now set globally via httpServer.start(timeout) in BlindAssistService
-
-        // Health check
         if (session.uri == "/" && session.method == Method.GET) {
             return newFixedLengthResponse(Response.Status.OK, "text/plain", "Blind Assist Server running")
         }
 
         if (session.uri == "/upload" && session.method == Method.POST) {
             try {
-                // IMPORTANT: NanoHTTPD's socket stays open (HTTP keep-alive), so there is
-                // no natural end-of-stream. We must read exactly Content-Length bytes —
-                // never copyTo()/readBytes() the raw stream — or the read blocks until
-                // the socket timeout fires (this was the cause of the hangs/timeouts).
                 val contentLengthHeader = session.headers["content-length"]
                 val contentLength = contentLengthHeader?.toIntOrNull()
 
@@ -63,14 +64,27 @@ class HttpServer(private val port: Int, private val appContext: Context) : NanoH
                 ServerState.addImage(file)
                 Log.d(TAG, "Uploaded: $filename (size=${file.length()})")
 
-// Analyze off the NanoHTTPD request thread so the HTTP response isn't delayed
-                Thread {
+                // Analyze + persist off the NanoHTTPD request thread so the response isn't delayed
+                scope.launch {
                     NavigationDescriber.describe(file) { description ->
                         Log.d(TAG, "Description: $description")
                         ServerState.lastDescription.postValue(description)
                         TtsManager.speak(description)
+
+                        scope.launch(Dispatchers.IO) {
+                            val location = LocationHelper.getLastLocation(appContext)
+                            val record = ImageRecord(
+                                filePath = file.absolutePath,
+                                description = description,
+                                latitude = location?.latitude,
+                                longitude = location?.longitude,
+                                timestamp = System.currentTimeMillis()
+                            )
+                            AppDatabase.getInstance(appContext).imageDao().insert(record)
+                            ImageRetention.enforceLimit(appContext)
+                        }
                     }
-                }.start()
+                }
 
                 return newFixedLengthResponse(Response.Status.OK, "text/plain", "OK - $filename")
             } catch (e: java.net.SocketTimeoutException) {
@@ -83,5 +97,10 @@ class HttpServer(private val port: Int, private val appContext: Context) : NanoH
         }
 
         return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not Found")
+    }
+
+    /** Call this alongside NanoHTTPD's stop() to cancel any in-flight analysis coroutines. */
+    fun stopServing() {
+        scope.cancel()
     }
 }

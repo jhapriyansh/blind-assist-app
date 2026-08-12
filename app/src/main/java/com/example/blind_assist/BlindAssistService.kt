@@ -76,6 +76,7 @@ class BlindAssistService : Service() {
 
     private fun stopServer() {
         httpServer?.stop()
+        httpServer?.stopServing()
         httpServer = null
         MdnsHelper.stop()
     }

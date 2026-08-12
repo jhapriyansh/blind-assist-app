@@ -1,6 +1,7 @@
 package com.example.blind_assist
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -17,7 +18,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
 
-    // New views for description + manual speak
+    // Views for description + manual speak
     private lateinit var descriptionText: TextView
     private lateinit var speakButton: Button
 
@@ -29,11 +30,10 @@ class MainActivity : AppCompatActivity() {
         ipText = findViewById(R.id.ip_text)
         startButton = findViewById(R.id.start_button)
         stopButton = findViewById(R.id.stop_button)
-
-        // New view bindings — IDs must match what you add to activity_main.xml
         descriptionText = findViewById(R.id.description_text)
         speakButton = findViewById(R.id.speak_button)
 
+        // Notification permission (Android 13+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -43,6 +43,17 @@ class MainActivity : AppCompatActivity() {
                     1001
                 )
             }
+        }
+
+        // Location permission, needed to tag captured images with coordinates
+        val locationPermissions = arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (locationPermissions.any {
+                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            }) {
+            ActivityCompat.requestPermissions(this, locationPermissions, 1002)
         }
 
         startButton.setOnClickListener {
@@ -55,6 +66,10 @@ class MainActivity : AppCompatActivity() {
 
         speakButton.setOnClickListener {
             TtsManager.speak(ServerState.lastDescription.value ?: "")
+        }
+
+        findViewById<Button>(R.id.gallery_button).setOnClickListener {
+            startActivity(Intent(this, GalleryActivity::class.java))
         }
 
         ServerState.isRunning.observe(this) { running ->
